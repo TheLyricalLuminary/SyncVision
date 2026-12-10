@@ -44,3 +44,6 @@ venv/
 
 # ── Local Claude / agent state ──────────────────────────────────────────────
 .claude/settings.local.json
+
+# Wrangler local state
+.wrangler/

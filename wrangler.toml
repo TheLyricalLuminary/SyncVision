@@ -1,5 +1,36 @@
 name = "syncvision"
-compatibility_date = "2026-08-01"
+main = "cloudflare/worker.ts"
+compatibility_date = "2026-12-01"
 
+# Variables set in the Cloudflare dashboard survive deploys.
+keep_vars = true
+
+[observability]
+enabled = true
+
+# Frontend: static Vite build, served straight from Cloudflare's edge.
+# Backend paths run the Worker first, which forwards them to the container.
 [assets]
 directory = "apps/frontend/dist"
+binding = "ASSETS"
+run_worker_first = ["/api", "/api/*", "/audio/*", "/health"]
+
+# Backend: the same Node/Express + Python/librosa image that ran on Fly.io.
+# Audio lives in the R2 bucket, mounted at /var/audio inside the container.
+[[containers]]
+class_name = "Backend"
+image = "./Dockerfile.cloudflare"
+image_build_context = "."
+instance_type = "standard-1"
+max_instances = 1
+
+[[durable_objects.bindings]]
+name = "BACKEND"
+class_name = "Backend"
+
+[exports.Backend]
+type = "durable-object"
+storage = "sqlite"
+
+[vars]
+R2_BUCKET_NAME = "syncvision-audio"
