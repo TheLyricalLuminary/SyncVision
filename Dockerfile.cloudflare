@@ -1,0 +1,54 @@
+# SyncVision backend image for Cloudflare Containers.
+# Same runtime as the Fly.io Dockerfile, minus the frontend build (Cloudflare
+# serves the frontend as static assets), plus tigrisfs to mount the R2 audio
+# bucket at /var/audio and a local Redis used when REDIS_URL is not set.
+FROM node:20-bookworm
+
+RUN apt-get update && apt-get install -y \
+    python3 \
+    python3-pip \
+    python3-venv \
+    libchromaprint-tools \
+    ffmpeg \
+    fuse3 \
+    redis-server \
+    ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV PYTHON_BIN=/usr/bin/python3
+RUN python3 --version
+
+# ── tigrisfs: S3-compatible FUSE adapter used for the R2 mount ────────────────
+ARG TIGRISFS_VERSION=1.2.1
+RUN ARCH=$(dpkg --print-architecture) \
+ && curl -fsSL "https://github.com/tigrisdata/tigrisfs/releases/download/v${TIGRISFS_VERSION}/tigrisfs_${TIGRISFS_VERSION}_linux_${ARCH}.tar.gz" -o /tmp/tigrisfs.tar.gz \
+ && tar -xzf /tmp/tigrisfs.tar.gz -C /usr/local/bin tigrisfs \
+ && rm /tmp/tigrisfs.tar.gz \
+ && chmod +x /usr/local/bin/tigrisfs
+
+# ── Python DSP dependencies ────────────────────────────────────────────────────
+COPY apps/worker/requirements.txt /tmp/requirements.txt
+RUN pip3 install --no-cache-dir --prefer-binary --break-system-packages \
+        --upgrade pip setuptools wheel \
+ && pip3 install --no-cache-dir --prefer-binary --break-system-packages \
+        -r /tmp/requirements.txt
+
+# ── Backend build ──────────────────────────────────────────────────────────────
+WORKDIR /app
+COPY apps/backend/package*.json ./apps/backend/
+RUN cd apps/backend && npm install
+
+COPY apps/backend ./apps/backend
+COPY apps/worker  ./apps/worker
+RUN cd apps/backend && npm run build
+
+ENV NODE_ENV=production
+ENV PORT=8080
+ENV AUDIO_STORAGE_PATH=/var/audio
+RUN mkdir -p /var/audio
+
+COPY cloudflare/start.sh /app/cloudflare-start.sh
+RUN chmod +x /app/cloudflare-start.sh
+
+EXPOSE 8080
+CMD ["/app/cloudflare-start.sh"]
